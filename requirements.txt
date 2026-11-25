@@ -1,5 +1,8 @@
-requests~=2.32.4
-pywin32~=311
-reportlab~=4.4.3
-keyring
-jwt~=1.4.0
+requests>=2.32.4,<3
+pywin32>=311
+reportlab>=4.4.3,<5
+Pillow>=11,<14
+keyring>=25,<26
+PyJWT>=2.10,<3
+PySide6-Essentials==6.9.3
+python-dotenv>=1,<2
