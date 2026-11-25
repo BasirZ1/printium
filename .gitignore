@@ -207,3 +207,7 @@ marimo/_lsp/
 __marimo__/
 /print_jobs
 test.pdf
+
+# Gallery deployment configuration stays local.
+/.env.*
+!/.env.example
