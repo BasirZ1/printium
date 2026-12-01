@@ -48,12 +48,46 @@ class RenderingTests(unittest.TestCase):
         dc = Mock(); dc.GetDeviceCaps.side_effect = lambda cap: {88: 254, 90: 254, 110: 2100, 111: 2970}[cap]
         before = Mock()
         with patch.object(win32print, "OpenPrinter"), patch.object(win32print, "ClosePrinter"), \
-             patch.object(win32print, "GetPrinter", return_value={"pDevMode": Mock(Fields=0)}), \
+             patch.object(win32print, "GetPrinter", return_value={"pDevMode": Mock(Fields=0), "pPortName": "TEST:"}), \
+             patch.object(win32print, "DeviceCapabilities", return_value=[]), \
              patch.object(win32print, "DocumentProperties"), patch.object(win32gui, "CreateDC"), \
              patch.object(win32ui, "CreateDCFromHandle", return_value=dc):
             with self.assertRaisesRegex(ValueError, "did not accept"):
                 print_document("Test printer", document(), before)
         before.assert_not_called(); dc.StartDoc.assert_not_called(); dc.DeleteDC.assert_called_once()
+
+    def test_standard_paper_uses_driver_id_without_custom_overrides(self):
+        import pywintypes
+        import win32con, win32gui, win32print, win32ui
+        for width, height, resolutions, expected in (
+                (148, 210, [], None), (210, 148, [], None),
+                (148, 210, pywintypes.error(1, "DeviceCapabilities", "Unavailable"), None),
+                (148, 210, [{"xdpi": 300, "ydpi": 300}, {"xdpi": 1200, "ydpi": 600},
+                            {"xdpi": 600, "ydpi": 600}], (1200, 600)),
+                (210, 148, [{"xdpi": 600, "ydpi": 1200}, {"xdpi": 300, "ydpi": 300}], (600, 1200))):
+            values = document(); values.update(widthMm=width, heightMm=height)
+            mode = Mock(Fields=win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH | win32con.DM_FORMNAME
+                        | win32con.DM_YRESOLUTION)
+            dc = Mock()
+            dc.GetDeviceCaps.side_effect = lambda cap: {88: 254, 90: 254, 110: width * 10,
+                                                       111: height * 10, 112: 0, 113: 0}[cap]
+            with patch.object(win32print, "OpenPrinter"), patch.object(win32print, "ClosePrinter"), \
+                 patch.object(win32print, "GetPrinter", return_value={"pDevMode": mode, "pPortName": "TEST:"}), \
+                 patch.object(win32print, "DeviceCapabilities", side_effect=[[{"x": 2100, "y": 2970}, {"x": 1480, "y": 2100}], [9, 11], resolutions]), \
+                 patch.object(win32print, "DocumentProperties"), patch.object(win32gui, "CreateDC"), \
+                 patch.object(win32ui, "CreateDCFromHandle", return_value=dc), patch("PIL.ImageWin.Dib"):
+                print_document("Test printer", values)
+            self.assertEqual(mode.PaperSize, 11)
+            self.assertEqual(mode.Color, win32con.DMCOLOR_COLOR)
+            self.assertEqual(mode.PrintQuality, expected[0] if expected else win32con.DMRES_HIGH)
+            if expected: self.assertEqual(mode.YResolution, expected[1])
+            self.assertTrue(mode.Fields & win32con.DM_COLOR)
+            self.assertTrue(mode.Fields & win32con.DM_PRINTQUALITY)
+            self.assertEqual(bool(mode.Fields & win32con.DM_YRESOLUTION), expected is not None)
+            self.assertEqual(mode.Orientation, 2 if width > height else 1)
+            self.assertTrue(mode.Fields & win32con.DM_PAPERSIZE)
+            self.assertFalse(mode.Fields & (win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH | win32con.DM_FORMNAME))
+            dc.EndDoc.assert_called_once()
 
     def test_native_print_places_content_at_actual_size_and_submits_all_copies(self):
         import win32gui, win32print, win32ui
@@ -61,7 +95,8 @@ class RenderingTests(unittest.TestCase):
         dc = Mock(); dc.GetDeviceCaps.side_effect = lambda cap: {88: 254, 90: 254, 110: 540, 111: 856, 112: 10, 113: 12}[cap]
         before = Mock()
         with patch.object(win32print, "OpenPrinter"), patch.object(win32print, "ClosePrinter"), \
-             patch.object(win32print, "GetPrinter", return_value={"pDevMode": Mock(Fields=0)}), \
+             patch.object(win32print, "GetPrinter", return_value={"pDevMode": Mock(Fields=0), "pPortName": "TEST:"}), \
+             patch.object(win32print, "DeviceCapabilities", return_value=[]), \
              patch.object(win32print, "DocumentProperties"), patch.object(win32gui, "CreateDC"), \
              patch.object(win32ui, "CreateDCFromHandle", return_value=dc), patch("PIL.ImageWin.Dib") as dib:
             print_document("Test printer", values, before)

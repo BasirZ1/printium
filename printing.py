@@ -38,6 +38,7 @@ def render_pdf(document, destination):
 
 
 def print_document(printer, document, before_dispatch=lambda: None):
+    import pywintypes
     import win32con
     import win32gui
     import win32print
@@ -55,15 +56,43 @@ def print_document(printer, document, before_dispatch=lambda: None):
     started = False
     bitmaps = {}; bitmap_bytes = 0
     try:
-        mode = win32print.GetPrinter(handle, 2)["pDevMode"]
-        mode.PaperSize = 0
-        mode.PaperWidth = round(min(width, height) * 10)
-        mode.PaperLength = round(max(width, height) * 10)
+        info = win32print.GetPrinter(handle, 2)
+        mode = info["pDevMode"]
+        paper_width, paper_length = round(min(width, height) * 10), round(max(width, height) * 10)
+        sizes = win32print.DeviceCapabilities(printer, info["pPortName"], win32con.DC_PAPERSIZE)
+        ids = win32print.DeviceCapabilities(printer, info["pPortName"], win32con.DC_PAPERS)
+        paper_id = next((candidate for candidate, size in zip(ids, sizes)
+                         if abs(size["x"] - paper_width) <= 1 and abs(size["y"] - paper_length) <= 1), None)
+        # Physical drivers can reject custom dimensions for their own standard paper sizes.
+        mode.Fields &= ~(win32con.DM_PAPERSIZE | win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH
+                         | win32con.DM_FORMNAME)
+        mode.PaperSize = paper_id or 0
+        if paper_id is not None:
+            mode.Fields |= win32con.DM_PAPERSIZE
+        else:
+            mode.PaperWidth = paper_width
+            mode.PaperLength = paper_length
+            mode.Fields |= win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH
         mode.Orientation = 2 if width > height else 1
         mode.Copies = 1
         mode.Duplex = 1
-        mode.Fields |= (win32con.DM_PAPERSIZE | win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH
-                        | win32con.DM_ORIENTATION | win32con.DM_COPIES | win32con.DM_DUPLEX)
+        mode.Color = win32con.DMCOLOR_COLOR
+        # Prefer an explicit supported DPI pair; some drivers ignore the generic High preset.
+        try:
+            resolutions = win32print.DeviceCapabilities(printer, info["pPortName"], win32con.DC_ENUMRESOLUTIONS)
+        except pywintypes.error:
+            resolutions = []
+        resolution = max((value for value in resolutions
+                          if 0 < value["xdpi"] <= 32767 and 0 < value["ydpi"] <= 32767),
+                         key=lambda value: (value["xdpi"] * value["ydpi"], min(value.values())), default=None)
+        mode.Fields &= ~win32con.DM_YRESOLUTION
+        mode.PrintQuality = win32con.DMRES_HIGH
+        if resolution is not None:
+            mode.PrintQuality = resolution["xdpi"]
+            mode.YResolution = resolution["ydpi"]
+            mode.Fields |= win32con.DM_YRESOLUTION
+        mode.Fields |= (win32con.DM_ORIENTATION | win32con.DM_COPIES | win32con.DM_DUPLEX
+                        | win32con.DM_COLOR | win32con.DM_PRINTQUALITY)
         win32print.DocumentProperties(0, handle, printer, mode, mode, win32con.DM_IN_BUFFER | win32con.DM_OUT_BUFFER)
         dc = win32ui.CreateDCFromHandle(win32gui.CreateDC("WINSPOOL", printer, mode))
         dpi_x, dpi_y = dc.GetDeviceCaps(88), dc.GetDeviceCaps(90)
